@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Event Check-In + Firebase</title>
+
+<!-- Firebase SDK -->
+<script src="https://www.gstatic.com/firebasejs/10.11.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.11.0/firebase-firestore-compat.js"></script>
+
+<style>
+:root {
+  --c1:#ff5e5e; --c2:#ffb400; --c3:#00c4ff;
+  --bg:#121212; --card:#1e1e1e; --text:#ffffff; --sub:#cccccc;
+}
+body {
+  background:var(--bg); color:var(--text);
+  font-family:"Inter",sans-serif; margin:0; padding:0;
+}
+.wrap { max-width:900px; margin:auto; padding:20px; }
+h1,h2 { font-weight:700; margin-bottom:10px; }
+.card {
+  background:var(--card); padding:20px; border-radius:12px;
+  box-shadow:0 0 12px rgba(0,0,0,0.4); margin-bottom:22px;
+}
+input,button {
+  padding:12px 14px; font-size:1rem; border-radius:8px; border:none;
+}
+input {
+  width:100%; margin-bottom:12px; background:#222; color:white;
+}
+button {
+  cursor:pointer; font-weight:600; color:white;
+  background:linear-gradient(90deg,var(--c1),var(--c2),var(--c3));
+}
+button.small { padding:6px 10px; font-size:.8rem; }
+.badge {
+  padding:4px 8px; border-radius:6px; font-size:.75rem; color:white;
+}
+.badge.in { background:var(--c2); }
+.badge.out { background:#666; }
+.nav {display:flex;gap:10px;margin-bottom:20px;}
+.nav button {flex:1;background:#333;}
+table {width:100%;border-collapse:collapse;}
+th,td {padding:10px;border-bottom:1px solid #333;}
+@media(max-width:600px){ th:nth-child(3),td:nth-child(3){display:none;} }
+</style>
+</head>
+
+
+
+<body>
+<div class="wrap">
+
+<h1>🔥 Firebase Live Event Check-In</h1>
+
+<div class="nav">
+  <button onclick="showPage('publicPage')">Attendee Check-In</button>
+  <button onclick="showPage('staffPage')">Staff Guestlist</button>
+</div>
+
+<!-- PUBLIC PAGE -->
+<div id="publicPage" class="page">
+  <div class="card">
+    <h2>Check-In</h2>
+    <input id="checkinInput" placeholder="Your name or booking code…">
+    <div id="suggestWrap" style="margin-bottom:15px;"></div>
+    <button onclick="doPublicCheckin()">Check In</button>
+    <div id="publicResult" style="margin-top:15px;font-size:1.1rem;font-weight:600;"></div>
+  </div>
+</div>
+
+<!-- STAFF PAGE -->
+<div id="staffPage" class="page" style="display:none;">
+  <div class="card">
+    <h2>Staff Guestlist (Live)</h2>
+    <input id="staffSearch" placeholder="Search…" oninput="renderTable()">
+    <button style="margin-top:8px;background:var(--c3);" onclick="resetCheckins()">Reset All</button>
+  </div>
+
+  <div class="card">
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th><th>Booking</th><th>Email</th><th>Status</th><th>Arrival</th><th></th>
+        </tr>
+      </thead>
+      <tbody id="guestTable"></tbody>
+    </table>
+  </div>
+</div>
+
+</div>
+
+
+
+<script>
+/* -------------------------
+   🔥 INIT FIREBASE
+--------------------------*/
+const firebaseConfig = {
+  apiKey: "AIzaSyB17O6Pk682-l-k-ftCsJ2LrF78DqZVriE",
+  authDomain: "abc-todo-app.firebaseapp.com",
+  projectId: "abc-todo-app",
+  storageBucket: "abc-todo-app.firebasestorage.app",
+  messagingSenderId: "572412695936",
+  appId: "1:572412695936:web:88beaad38aa9da49759d65"
+};
+
+firebase.initializeApp(firebaseConfig);
+const db = firebase.firestore();
+
+/* -------------------------
+   🔥 REALTIME GUESTLIST
+--------------------------*/
+let guests = [];
+
+db.collection("guests").onSnapshot(snap => {
+  guests = [];
+  snap.forEach(doc => guests.push({...doc.data(), id:doc.id}));
+  renderTable();
+});
+
+/* -------------------------
+   NAV
+--------------------------*/
+function showPage(id){
+  document.querySelectorAll('.page').forEach(p=>p.style.display="none");
+  document.getElementById(id).style.display="block";
+}
+
+/* -------------------------
+   PUBLIC CHECK-IN
+--------------------------*/
+async function doPublicCheckin(){
+  const v = document.getElementById("checkinInput").value.trim().toLowerCase();
+  const out = document.getElementById("publicResult");
+
+  if(!v){ out.textContent="Enter something."; return; }
+
+  const match = guests.find(g =>
+    g.name.toLowerCase()===v || g.booking.toLowerCase()===v
+  );
+
+  if(!match){ out.textContent="❌ Not found."; return; }
+
+  await db.collection("guests").doc(match.id).update({
+    checked:true,
+    arrival:new Date().toLocaleTimeString()
+  });
+
+  out.textContent = "✅ Welcome, " + match.name + "!";
+  document.getElementById("checkinInput").value="";
+  document.getElementById("suggestWrap").innerHTML="";
+}
+
+/* -------------------------
+   AUTO-SUGGEST
+--------------------------*/
+document.getElementById("checkinInput").addEventListener("input", ()=>{
+  const val = document.getElementById("checkinInput").value.toLowerCase();
+  const wrap = document.getElementById("suggestWrap");
+  wrap.innerHTML = "";
+  if(!val) return;
+
+  guests
+    .filter(g =>
+      g.name.toLowerCase().includes(val) ||
+      g.booking.toLowerCase().includes(val) ||
+      g.email.toLowerCase().includes(val)
+    )
+    .slice(0,6)
+    .forEach(m=>{
+      const b = document.createElement("button");
+      b.className="small";
+      b.textContent = `${m.name} · ${m.booking} ${m.checked?'✓':''}`;
+      b.onclick = ()=>{
+        document.getElementById("checkinInput").value = m.booking;
+        doPublicCheckin();
+        wrap.innerHTML="";
+      };
+      wrap.appendChild(b);
+    });
+});
+
+/* -------------------------
+   STAFF TABLE
+--------------------------*/
+function renderTable(){
+  const q = document.getElementById("staffSearch").value.toLowerCase();
+  const tb = document.getElementById("guestTable");
+  tb.innerHTML = "";
+
+  guests
+    .filter(g =>
+      !q ||
+      g.name.toLowerCase().includes(q) ||
+      g.booking.toLowerCase().includes(q) ||
+      g.email.toLowerCase().includes(q)
+    )
+    .forEach(g=>{
+      const tr = document.createElement("tr");
+
+      tr.innerHTML = `
+        <td>${g.name}</td>
+        <td>${g.booking}</td>
+        <td>${g.email}</td>
+        <td>${g.checked ? '<span class="badge in">IN</span>' : '<span class="badge out">Not In</span>'}</td>
+        <td>${g.arrival || ""}</td>
+        <td><button class="small" onclick="toggleCheck('${g.id}', ${g.checked})">${g.checked?'Undo':'Check-In'}</button></td>
+      `;
+
+      tb.appendChild(tr);
+    });
+}
+
+async function toggleCheck(id, status){
+  await db.collection("guests").doc(id).update({
+    checked: !status,
+    arrival: !status ? new Date().toLocaleTimeString() : ""
+  });
+}
+
+async function resetCheckins(){
+  if(!confirm("Reset ALL check-ins?")) return;
+  const batch = db.batch();
+  guests.forEach(g=>{
+    const ref = db.collection("guests").doc(g.id);
+    batch.update(ref,{checked:false,arrival:""});
+  });
+  await batch.commit();
+}
+</script>
+
+</body>
+</html>
